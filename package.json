@@ -1,0 +1,44 @@
+{
+  "name": "backstory",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start",
+    "lint": "eslint",
+    "test": "node --import ./tests/ts-loader.mjs --test tests/*.test.ts"
+  },
+  "dependencies": {
+    "@ai-sdk/groq": "4.0.37",
+    "@fontsource-variable/familjen-grotesk": "^5.3.1",
+    "@supabase/supabase-js": "2.111.0",
+    "@upstash/redis": "^1.38.3",
+    "@vercel/analytics": "2.0.1",
+    "@vercel/speed-insights": "2.0.0",
+    "ai": "7.0.52",
+    "lucide-react": "1.27.0",
+    "next": "16.5.3",
+    "postcss": "8.5.25",
+    "react": "19.2.4",
+    "react-dom": "19.2.4",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@tailwindcss/postcss": "4.3.3",
+    "@types/node": "20.19.43",
+    "@types/react": "19",
+    "@types/react-dom": "19",
+    "eslint": "9",
+    "eslint-config-next": "16.5.3",
+    "playwright-core": "^1.66.1",
+    "tailwindcss": "4",
+    "typescript": "5"
+  },
+  "overrides": {
+    "postcss": "$postcss"
+  },
+  "allowScripts": {
+    "unrs-resolver@1.12.2": true
+  }
+}
