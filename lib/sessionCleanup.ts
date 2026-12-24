@@ -52,21 +52,37 @@ function removeKeysMatching(
   return removed;
 }
 
-export function clearLocalizedMediaCache(storage?: StorageLike): string[] {
-  return removeKeysMatching(
-    storage ?? getDefaultSessionStorage(),
+export function clearLocalizedMediaCache(
+  sessionStorageOverride?: StorageLike,
+  localStorageOverride?: StorageLike,
+): string[] {
+  const fromSession = removeKeysMatching(
+    sessionStorageOverride ?? getDefaultSessionStorage(),
     (key) => key.startsWith(LOCALIZED_MEDIA_CACHE_PREFIX),
   );
+  const fromLocal = removeKeysMatching(
+    localStorageOverride ?? getDefaultLocalStorage(),
+    (key) => key.startsWith(LOCALIZED_MEDIA_CACHE_PREFIX),
+  );
+  return [...fromSession, ...fromLocal];
 }
 
-export function clearPerUserSessionStorage(storage?: StorageLike): string[] {
-  return removeKeysMatching(
+export function clearPerUserSessionStorage(
+  storage?: StorageLike,
+  localStorageOverride?: StorageLike,
+): string[] {
+  const fromSession = removeKeysMatching(
     storage ?? getDefaultSessionStorage(),
     (key) =>
       key.startsWith(AI_CACHE_PREFIX) ||
       key.startsWith(LOCALIZED_MEDIA_CACHE_PREFIX) ||
       key === LOCAL_BANNER_DISMISSED_KEY,
   );
+  const fromLocal = removeKeysMatching(
+    localStorageOverride ?? getDefaultLocalStorage(),
+    (key) => key.startsWith(LOCALIZED_MEDIA_CACHE_PREFIX),
+  );
+  return [...fromSession, ...fromLocal];
 }
 
 export function clearOfflineLogCaches(options?: {
@@ -81,7 +97,8 @@ export function clearOfflineLogCaches(options?: {
       targetStorage,
       (key) =>
         key === `${OFFLINE_LOGS_PREFIX}:${onlyUserId}` ||
-        key === `${RUNTIME_SKIP_PREFIX}:${onlyUserId}`,
+        key === `${RUNTIME_SKIP_PREFIX}:${onlyUserId}` ||
+        key.startsWith(LOCALIZED_MEDIA_CACHE_PREFIX),
     );
   }
 
@@ -90,7 +107,8 @@ export function clearOfflineLogCaches(options?: {
     (key) =>
       key === OFFLINE_LOGS_PREFIX ||
       key.startsWith(`${OFFLINE_LOGS_PREFIX}:`) ||
-      key.startsWith(`${RUNTIME_SKIP_PREFIX}:`),
+      key.startsWith(`${RUNTIME_SKIP_PREFIX}:`) ||
+      key.startsWith(LOCALIZED_MEDIA_CACHE_PREFIX),
   );
 }
 

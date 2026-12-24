@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useMemo, useRef, useCallback } from "react";
+import React, { useState, useMemo, useRef, useCallback, useEffect } from "react";
 import Image from "next/image";
 import {
   X,
@@ -15,11 +15,13 @@ import { LogMetadata, MediaItem } from "@/lib/types";
 import { useDialog } from "@/hooks/useDialog";
 import { onActivateKey } from "@/lib/a11y";
 import { useI18n } from "@/lib/i18n";
+import type { ObserveLocalizationFn } from "@/hooks/useLocalizedMedia";
 
 interface RatingManagerModalProps {
   isOpen: boolean;
   logs: Record<string, LogMetadata>;
   localizeItem?: (item: MediaItem) => MediaItem;
+  onObserveElement?: ObserveLocalizationFn;
   onClose: () => void;
   onUpdateRating: (item: MediaItem, rating: number) => void;
   onBulkUpdateRating: (items: MediaItem[], rating: number) => void;
@@ -29,10 +31,170 @@ interface RatingManagerModalProps {
 type SortOption = "rating.desc" | "rating.asc" | "updated.desc" | "title.asc";
 type RatingFilter = "all" | "rated" | "unrated";
 
+function RatingManagerRow({
+  itemKey,
+  shownItem,
+  title,
+  releaseYear,
+  rating,
+  displayScore,
+  isSelected,
+  onToggleSelect,
+  onOpenDetails,
+  onHoverStar,
+  onLeaveStars,
+  onStarToggle,
+  onClearRating,
+  onObserveElement,
+}: {
+  itemKey: string;
+  shownItem: MediaItem;
+  title: string;
+  releaseYear: string;
+  rating: number;
+  displayScore: number;
+  isSelected: boolean;
+  onToggleSelect: () => void;
+  onOpenDetails: () => void;
+  onHoverStar: (star: number) => void;
+  onLeaveStars: () => void;
+  onStarToggle: (star: number) => void;
+  onClearRating: () => void;
+  onObserveElement?: ObserveLocalizationFn;
+}) {
+  const { t } = useI18n();
+  const rowRef = useRef<HTMLDivElement>(null);
+  const mediaType = shownItem.media_type === "tv" ? "tv" : "movie";
+
+  useEffect(() => {
+    if (!onObserveElement || !rowRef.current) return;
+    return onObserveElement(rowRef.current, { mediaType, id: shownItem.id });
+  }, [onObserveElement, mediaType, shownItem.id]);
+
+  return (
+    <div
+      ref={rowRef}
+      data-item-key={itemKey}
+      className={`border rounded-2xl p-3 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 transition-colors group ${
+        isSelected
+          ? "bg-accent/10 border-accent"
+          : rating > 0
+            ? "bg-card/70 border-border/80 hover:border-border"
+            : "bg-background/40 border-border/50 hover:border-accent/30"
+      }`}
+    >
+      <div className="flex items-center gap-3 min-w-0 flex-1 w-full">
+        <button
+          type="button"
+          onClick={onToggleSelect}
+          aria-label={t.ratingManager.selectItemAria(title)}
+          aria-pressed={isSelected}
+          className="text-muted-foreground hover:text-foreground p-1 flex-shrink-0 cursor-pointer"
+        >
+          {isSelected ? (
+            <CheckSquare className="w-4 h-4 text-accent" />
+          ) : (
+            <Square className="w-4 h-4" />
+          )}
+        </button>
+
+        <div
+          role="button"
+          tabIndex={0}
+          onClick={onOpenDetails}
+          onKeyDown={onActivateKey(onOpenDetails)}
+          className="flex items-center gap-3 min-w-0 cursor-pointer flex-1 rounded-xl focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none"
+        >
+          {shownItem.poster_path ? (
+            <div className="w-10 h-14 relative flex-shrink-0 rounded-xl overflow-hidden border border-border">
+              <Image
+                src={`https://image.tmdb.org/t/p/w92${shownItem.poster_path}`}
+                alt={title}
+                fill
+                sizes="40px"
+                className="object-cover"
+              />
+            </div>
+          ) : (
+            <div className="w-10 h-14 bg-background rounded-xl border border-border flex items-center justify-center text-muted-foreground flex-shrink-0">
+              <Film className="w-5 h-5" />
+            </div>
+          )}
+
+          <div className="min-w-0 space-y-0.5">
+            <h4 className="text-xs font-bold text-foreground group-hover:text-accent-text transition-colors truncate">
+              {title}
+            </h4>
+            <p className="text-[10px] text-muted-foreground flex items-center gap-1.5">
+              <span className="uppercase font-bold text-accent-text">
+                {shownItem.media_type === "tv" ? t.common.tv : t.common.movie}
+              </span>
+              {releaseYear && <span>• {releaseYear}</span>}
+            </p>
+          </div>
+        </div>
+      </div>
+
+      <div className="flex items-center justify-between sm:justify-end w-full sm:w-auto gap-1.5 sm:gap-2 pt-2 sm:pt-0 border-t sm:border-t-0 border-border/60">
+        <div
+          onMouseLeave={onLeaveStars}
+          className="flex items-center justify-between sm:justify-start flex-1 sm:flex-none gap-0 sm:gap-0.5 bg-background border border-border/80 px-1.5 py-1 rounded-xl min-w-0"
+        >
+          {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((star) => (
+            <button
+              key={star}
+              type="button"
+              onMouseEnter={() => onHoverStar(star)}
+              onClick={() => onStarToggle(star)}
+              className="p-0.5 hover:scale-110 transition-transform rounded cursor-pointer focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none"
+              title={t.detail.ratingTitle(star)}
+              aria-label={t.detail.ratingAria(star)}
+              aria-pressed={rating === star}
+            >
+              <Star
+                className={`w-3.5 h-3.5 ${
+                  displayScore >= star
+                    ? "text-accent fill-accent"
+                    : "text-slate-300 dark:text-zinc-700"
+                }`}
+              />
+            </button>
+          ))}
+        </div>
+
+        <div className="flex items-center gap-1 shrink-0">
+          <span
+            className={`text-xs font-black min-w-[2.4rem] text-right tabular-nums ${
+              displayScore > 0
+                ? "text-accent-text"
+                : "text-muted-foreground font-normal"
+            }`}
+          >
+            {displayScore > 0 ? `${displayScore}/10` : t.common.noRating}
+          </span>
+
+          {rating > 0 && (
+            <button
+              type="button"
+              onClick={onClearRating}
+              className="p-1 text-muted-foreground hover:text-red-600 dark:hover:text-red-400 hover:bg-red-500/10 rounded-lg transition-colors cursor-pointer"
+              title={t.ratingManager.removeRatingTitle}
+              aria-label={t.ratingManager.removeRatingAria}
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+            </button>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export default function RatingManagerModal({
   isOpen,
   logs,
   localizeItem,
+  onObserveElement,
   onClose,
   onUpdateRating,
   onBulkUpdateRating,
@@ -496,132 +658,28 @@ export default function RatingManagerModal({
                   : log.rating;
 
               return (
-                <div
+                <RatingManagerRow
                   key={key}
-                  className={`border rounded-2xl p-3 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 transition-colors group ${
-                    isSelected
-                      ? "bg-accent/10 border-accent"
-                      : log.rating > 0
-                        ? "bg-card/70 border-border/80 hover:border-border"
-                        : "bg-background/40 border-border/50 hover:border-accent/30"
-                  }`}
-                >
-                  <div className="flex items-center gap-3 min-w-0 flex-1 w-full">
-                    <button
-                      type="button"
-                      onClick={() => toggleSelectItem(key)}
-                      aria-label={t.ratingManager.selectItemAria(title)}
-                      aria-pressed={isSelected}
-                      className="text-muted-foreground hover:text-foreground p-1 flex-shrink-0 cursor-pointer"
-                    >
-                      {isSelected ? (
-                        <CheckSquare className="w-4 h-4 text-accent" />
-                      ) : (
-                        <Square className="w-4 h-4" />
-                      )}
-                    </button>
-
-                    <div
-                      role="button"
-                      tabIndex={0}
-                      onClick={() => {
-                        onSelectItem(shownItem);
-                        onClose();
-                      }}
-                      onKeyDown={onActivateKey(() => {
-                        onSelectItem(shownItem);
-                        onClose();
-                      })}
-                      className="flex items-center gap-3 min-w-0 cursor-pointer flex-1 rounded-xl focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none"
-                    >
-                      {shownItem.poster_path ? (
-                        <div className="w-10 h-14 relative flex-shrink-0 rounded-xl overflow-hidden border border-border">
-                          <Image
-                            src={`https://image.tmdb.org/t/p/w92${shownItem.poster_path}`}
-                            alt={title}
-                            fill
-                            sizes="40px"
-                            className="object-cover"
-                          />
-                        </div>
-                      ) : (
-                        <div className="w-10 h-14 bg-background rounded-xl border border-border flex items-center justify-center text-muted-foreground flex-shrink-0">
-                          <Film className="w-5 h-5" />
-                        </div>
-                      )}
-
-                      <div className="min-w-0 space-y-0.5">
-                        <h4 className="text-xs font-bold text-foreground group-hover:text-accent-text transition-colors truncate">
-                          {title}
-                        </h4>
-                        <p className="text-[10px] text-muted-foreground flex items-center gap-1.5">
-                          <span className="uppercase font-bold text-accent-text">
-                            {shownItem.media_type === "tv"
-                              ? t.common.tv
-                              : t.common.movie}
-                          </span>
-                          {releaseYear && <span>• {releaseYear}</span>}
-                        </p>
-                      </div>
-                    </div>
-                  </div>
-
-                  <div className="flex items-center justify-between sm:justify-end w-full sm:w-auto gap-1.5 sm:gap-2 pt-2 sm:pt-0 border-t sm:border-t-0 border-border/60">
-                    <div
-                      onMouseLeave={() => setHoverRating(null)}
-                      className="flex items-center justify-between sm:justify-start flex-1 sm:flex-none gap-0 sm:gap-0.5 bg-background border border-border/80 px-1.5 py-1 rounded-xl min-w-0"
-                    >
-                      {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((star) => (
-                        <button
-                          key={star}
-                          type="button"
-                          onMouseEnter={() => setHoverRating({ key, star })}
-                          onClick={() =>
-                            handleStarToggle(shownItem, log.rating, star)
-                          }
-                          className="p-0.5 hover:scale-110 transition-transform rounded cursor-pointer focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none"
-                          title={t.detail.ratingTitle(star)}
-                          aria-label={t.detail.ratingAria(star)}
-                          aria-pressed={log.rating === star}
-                        >
-                          <Star
-                            className={`w-3.5 h-3.5 ${
-                              displayScore >= star
-                                ? "text-accent fill-accent"
-                                : "text-slate-300 dark:text-zinc-700"
-                            }`}
-                          />
-                        </button>
-                      ))}
-                    </div>
-
-                    <div className="flex items-center gap-1 shrink-0">
-                      <span
-                        className={`text-xs font-black min-w-[2.4rem] text-right tabular-nums ${
-                          displayScore > 0
-                            ? "text-accent-text"
-                            : "text-muted-foreground font-normal"
-                        }`}
-                      >
-                        {displayScore > 0
-                          ? `${displayScore}/10`
-                          : t.common.noRating}
-                      </span>
-
-                      {log.rating > 0 && (
-                        <button
-                          type="button"
-                          onClick={() => onUpdateRating(shownItem, 0)}
-                          className="p-1 text-muted-foreground hover:text-red-600 dark:hover:text-red-400 hover:bg-red-500/10 rounded-lg transition-colors cursor-pointer"
-                          title={t.ratingManager.removeRatingTitle}
-                          aria-label={t.ratingManager.removeRatingAria}
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                </div>
+                  itemKey={key}
+                  shownItem={shownItem}
+                  title={title}
+                  releaseYear={releaseYear}
+                  rating={log.rating}
+                  displayScore={displayScore}
+                  isSelected={isSelected}
+                  onToggleSelect={() => toggleSelectItem(key)}
+                  onOpenDetails={() => {
+                    onSelectItem(shownItem);
+                    onClose();
+                  }}
+                  onHoverStar={(star) => setHoverRating({ key, star })}
+                  onLeaveStars={() => setHoverRating(null)}
+                  onStarToggle={(star) =>
+                    handleStarToggle(shownItem, log.rating, star)
+                  }
+                  onClearRating={() => onUpdateRating(shownItem, 0)}
+                  onObserveElement={onObserveElement}
+                />
               );
             })
           )}

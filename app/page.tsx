@@ -71,10 +71,6 @@ import {
   resolveWatchRegion,
   getWatchRegionName,
 } from "@/lib/region";
-import {
-  getTmdbBackoffRemainingMs,
-  recordTmdbRateLimit,
-} from "@/lib/tmdbRateLimitBackoff";
 
 function TabParamHandler({ onTabMatch }: { onTabMatch: () => void }) {
   const searchParams = useSearchParams();
@@ -202,13 +198,12 @@ export default function Home() {
     toggleCompleted,
     toggleWatchlist,
   } = logsManager;
-  const { localizeItem, seedLocalizedMeta, localizedMap } = useLocalizedMedia(
-    mediaLogs,
-    lang,
-    canAccessApp,
-    sessionKey,
-    storageMode,
-  );
+  const {
+    localizeItem,
+    seedLocalizedMeta,
+    requestLocalization,
+    observeElement,
+  } = useLocalizedMedia(lang, canAccessApp, sessionKey, storageMode);
   const explore = useTmdbExplore(activeTab, canAccessApp, lang, watchRegion);
   const {
     setShowFilters,
@@ -529,34 +524,8 @@ export default function Home() {
 
   useEffect(() => {
     if (!randomPick) return;
-    const type = randomPick.media_type || "movie";
-    const key = `${type}_${randomPick.id}`;
-    if (Object.prototype.hasOwnProperty.call(localizedMap, key)) return;
-    if (getTmdbBackoffRemainingMs() > 0) return;
-
-    let cancelled = false;
-    const localizeRandomPick = async () => {
-      try {
-        const res = await fetchWithAuth(
-          `/api/tmdb?endpoint=/${type}/${randomPick.id}&language=${tmdbLang}`,
-        );
-        if (cancelled) return;
-        if (res.status === 429) {
-          recordTmdbRateLimit(res.headers.get("Retry-After"));
-          return;
-        }
-        if (!res.ok) return;
-        const data = await res.json();
-        if (!cancelled && data && typeof data === "object") {
-          seedLocalizedMeta(type, randomPick.id, data);
-        }
-      } catch {}
-    };
-    void localizeRandomPick();
-    return () => {
-      cancelled = true;
-    };
-  }, [randomPick, localizedMap, tmdbLang, seedLocalizedMeta]);
+    requestLocalization(randomPick, "high");
+  }, [randomPick, lang, requestLocalization]);
 
   const displayedItems = useMemo(() => {
     if (activeTab === "explore") {
@@ -945,6 +914,7 @@ export default function Home() {
         isOpen={isRatingManagerOpen}
         logs={logsManager.logs}
         localizeItem={localizeItem}
+        onObserveElement={observeElement}
         onClose={() => setIsRatingManagerOpen(false)}
         onUpdateRating={(item, rating) => logsManager.setRating(item, rating)}
         onBulkUpdateRating={(items, rating) =>
@@ -1004,6 +974,7 @@ export default function Home() {
           <StatsDashboard
             logs={logsManager.logs}
             localizeItem={localizeItem}
+            onObserveElement={observeElement}
             onOpenRatingManager={() => setIsRatingManagerOpen(true)}
             onSelectItem={handleSelectItem}
             onToggleCompleted={handleCardToggleCompleted}
@@ -1538,6 +1509,9 @@ export default function Home() {
                         onSelect={handleSelectItem}
                         onToggleCompleted={handleCardToggleCompleted}
                         onToggleWatchlist={handleCardToggleWatchlist}
+                        onObserveElement={
+                          activeTab !== "explore" ? observeElement : undefined
+                        }
                       />
                     );
                   })}

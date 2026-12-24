@@ -139,9 +139,9 @@ export default function PrivacyModal({
                   to <code>api.themoviedb.org</code>, so TMDB sees the server
                   rather than your IP address. Your browser loads posters
                   directly from <code>image.tmdb.org</code>, where TMDB may see
-                  your IP address. Display-time translations cache in
-                  sessionStorage until you sign out, switch accounts, or close
-                  the tab.
+                  your IP address. Display-time translations cache per language
+                  in localStorage with an expiry and size limit, and clear when
+                  you sign out or switch accounts.
                 </li>
                 <li>
                   Supabase handles authentication and cloud storage only in
@@ -241,8 +241,9 @@ export default function PrivacyModal({
                   isteklerde senin IP adresini değil sunucuyu görür. Afişler
                   tarayıcından doğrudan <code>image.tmdb.org</code> üzerinden
                   yüklenir, bu esnada TMDB IP adresini görebilir. Gösterim
-                  anındaki dil çevirileri çıkış yapana, hesap değiştirene veya
-                  sekmeyi kapatana kadar sessionStorage içinde tutulur.
+                  anındaki dil çevirileri dil bazında süre ve boyut sınırı ile
+                  localStorage içinde önbelleklenir; çıkış yaptığında veya hesap
+                  değiştirdiğinde temizlenir.
                 </li>
                 <li>
                   Supabase yalnızca hesap modunda giriş ve kütüphane depolama

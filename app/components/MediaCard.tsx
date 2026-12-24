@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import Image from "next/image";
 import {
   Star,
@@ -16,6 +16,7 @@ import { MediaItem, LogMetadata } from "@/lib/types";
 import { getEffectiveWatchCount } from "@/lib/utils";
 import { onActivateKey } from "@/lib/a11y";
 import { useI18n } from "@/lib/i18n";
+import type { ObserveLocalizationFn } from "@/hooks/useLocalizedMedia";
 
 interface MediaCardProps {
   item: MediaItem;
@@ -24,6 +25,7 @@ interface MediaCardProps {
   onSelect?: (item: MediaItem) => void;
   onToggleCompleted?: (item: MediaItem) => void;
   onToggleWatchlist?: (item: MediaItem) => void;
+  onObserveElement?: ObserveLocalizationFn;
 }
 
 function MediaCardComponent({
@@ -33,9 +35,17 @@ function MediaCardComponent({
   onSelect,
   onToggleCompleted,
   onToggleWatchlist,
+  onObserveElement,
 }: MediaCardProps) {
   const { t } = useI18n();
   const [failedPosterPath, setFailedPosterPath] = useState<string | null>(null);
+  const cardRef = useRef<HTMLDivElement>(null);
+  const mediaType = item.media_type === "tv" ? "tv" : "movie";
+
+  useEffect(() => {
+    if (!onObserveElement || !cardRef.current) return;
+    return onObserveElement(cardRef.current, { mediaType, id: item.id });
+  }, [onObserveElement, mediaType, item.id]);
 
   const title = item.title || item.name || t.common.untitled;
   const releaseYear = (item.release_date || item.first_air_date || "").split(
@@ -96,6 +106,7 @@ function MediaCardComponent({
 
   return (
     <div
+      ref={cardRef}
       role="button"
       tabIndex={0}
       aria-label={t.card.openDetailsAria(title)}
@@ -274,6 +285,7 @@ function MediaCardComponent({
 export default React.memo(MediaCardComponent, (prev, next) => {
   return (
     prev.item.id === next.item.id &&
+    prev.item.media_type === next.item.media_type &&
     prev.item.title === next.item.title &&
     prev.item.name === next.item.name &&
     prev.item.poster_path === next.item.poster_path &&
@@ -284,6 +296,7 @@ export default React.memo(MediaCardComponent, (prev, next) => {
     prev.onSelect === next.onSelect &&
     prev.onToggleCompleted === next.onToggleCompleted &&
     prev.onToggleWatchlist === next.onToggleWatchlist &&
+    prev.onObserveElement === next.onObserveElement &&
     prev.log?.isCompleted === next.log?.isCompleted &&
     prev.log?.isWatchlist === next.log?.isWatchlist &&
     prev.log?.rating === next.log?.rating &&

@@ -44,8 +44,11 @@ export default function RandomPickModal({
     candidatesRef.current = candidates;
   }, [candidates]);
 
+  const itemId = item?.id ?? null;
+  const itemMediaType = item?.media_type ?? null;
+
   useEffect(() => {
-    if (!item) {
+    if (itemId === null) {
       return;
     }
 
@@ -54,7 +57,7 @@ export default function RandomPickModal({
       window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
     const pool = candidatesRef.current.filter(
-      (c) => !(c.id === item.id && c.media_type === item.media_type),
+      (c) => !(c.id === itemId && c.media_type === itemMediaType),
     );
 
     if (prefersReducedMotion || pool.length === 0) {
@@ -90,7 +93,7 @@ export default function RandomPickModal({
       setShufflePreview(null);
       setIsShuffling(false);
     };
-  }, [item, rollId]);
+  }, [itemId, itemMediaType, rollId]);
 
   if (!item) return null;
 

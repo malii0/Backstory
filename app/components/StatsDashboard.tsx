@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useMemo, useState, useRef } from "react";
+import React, { useEffect, useMemo, useState, useRef } from "react";
 import Image from "next/image";
 import { LogMetadata, MediaItem } from "@/lib/types";
 import { getEffectiveWatchCount } from "@/lib/utils";
@@ -9,6 +9,7 @@ import AIRecommendationsSection from "@/app/components/AIRecommendationsSection"
 import { useI18n } from "@/lib/i18n";
 import { useDialog } from "@/hooks/useDialog";
 import { onActivateKey } from "@/lib/a11y";
+import type { ObserveLocalizationFn } from "@/hooks/useLocalizedMedia";
 import {
   Star,
   Film,
@@ -21,6 +22,7 @@ import {
 interface StatsDashboardProps {
   logs: Record<string, LogMetadata>;
   localizeItem?: (item: MediaItem) => MediaItem;
+  onObserveElement?: ObserveLocalizationFn;
   onOpenRatingManager?: () => void;
   onSelectItem?: (item: MediaItem) => void;
   onToggleCompleted: (item: MediaItem) => void;
@@ -37,9 +39,153 @@ type DrilldownFilter =
 
 const UNKNOWN_GENRE_ID = -1;
 
+function StatsHighlightCard({
+  item,
+  title,
+  rating,
+  watchCount,
+  isRewatchLead,
+  subtitle,
+  onSelect,
+  onObserveElement,
+}: {
+  item: MediaItem;
+  title: string;
+  rating: number;
+  watchCount: number;
+  isRewatchLead: boolean;
+  subtitle: string;
+  onSelect: () => void;
+  onObserveElement?: ObserveLocalizationFn;
+}) {
+  const cardRef = useRef<HTMLDivElement>(null);
+  const mediaType = item.media_type === "tv" ? "tv" : "movie";
+
+  useEffect(() => {
+    if (!onObserveElement || !cardRef.current) return;
+    return onObserveElement(cardRef.current, { mediaType, id: item.id });
+  }, [onObserveElement, mediaType, item.id]);
+
+  return (
+    <div
+      ref={cardRef}
+      role="button"
+      tabIndex={0}
+      onClick={onSelect}
+      onKeyDown={onActivateKey(onSelect)}
+      className="motion-card bg-card/60 border border-border/80 hover:border-border rounded-2xl p-2 relative group flex flex-col cursor-pointer focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none"
+    >
+      <div className="w-full aspect-[2/3] relative rounded-xl overflow-hidden mb-2 bg-muted">
+        {item.poster_path ? (
+          <Image
+            src={`https://image.tmdb.org/t/p/w185${item.poster_path}`}
+            alt={title}
+            fill
+            sizes="(max-width: 640px) 50vw, (max-width: 768px) 33vw, 16vw"
+            className="object-cover"
+          />
+        ) : (
+          <div className="w-full h-full flex items-center justify-center text-muted-foreground">
+            <Film className="w-6 h-6" />
+          </div>
+        )}
+
+        {isRewatchLead && (
+          <span className="absolute top-1.5 left-1.5 bg-background/90 backdrop-blur-md text-accent-text text-[10px] font-black px-1.5 py-0.5 rounded-md border border-accent/40 flex items-center gap-0.5 shadow-md tabular-nums">
+            <RotateCcw className="w-2.5 h-2.5" />
+            {watchCount}x
+          </span>
+        )}
+
+        {rating > 0 && (
+          <span className="absolute top-1.5 right-1.5 bg-background/90 backdrop-blur-md text-accent-text text-[10px] font-black px-1.5 py-0.5 rounded-md border border-accent/40 flex items-center gap-0.5 shadow-md tabular-nums">
+            <Star className="w-2.5 h-2.5 fill-accent text-accent" />
+            {rating}
+          </span>
+        )}
+      </div>
+
+      <p className="text-xs font-semibold text-foreground group-hover:text-accent-text transition-colors line-clamp-1">
+        {title}
+      </p>
+      <p className="text-[10px] text-muted-foreground line-clamp-1 mt-0.5">
+        {subtitle}
+      </p>
+    </div>
+  );
+}
+
+function StatsDrilldownRow({
+  item,
+  title,
+  year,
+  mediaLabel,
+  rating,
+  onSelect,
+  onObserveElement,
+}: {
+  item: MediaItem;
+  title: string;
+  year: string;
+  mediaLabel: string;
+  rating: number;
+  onSelect: () => void;
+  onObserveElement?: ObserveLocalizationFn;
+}) {
+  const rowRef = useRef<HTMLDivElement>(null);
+  const mediaType = item.media_type === "tv" ? "tv" : "movie";
+
+  useEffect(() => {
+    if (!onObserveElement || !rowRef.current) return;
+    return onObserveElement(rowRef.current, { mediaType, id: item.id });
+  }, [onObserveElement, mediaType, item.id]);
+
+  return (
+    <div
+      ref={rowRef}
+      role="button"
+      tabIndex={0}
+      onClick={onSelect}
+      onKeyDown={onActivateKey(onSelect)}
+      className="flex items-center gap-3 p-2 rounded-xl bg-background/60 hover:bg-muted/80 border border-border/80 cursor-pointer transition-colors group focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none"
+    >
+      {item.poster_path ? (
+        <div className="w-10 h-14 relative flex-shrink-0 rounded-lg overflow-hidden">
+          <Image
+            src={`https://image.tmdb.org/t/p/w92${item.poster_path}`}
+            alt={title}
+            fill
+            sizes="40px"
+            className="object-cover"
+          />
+        </div>
+      ) : (
+        <div className="w-10 h-14 bg-muted rounded-lg flex items-center justify-center text-muted-foreground flex-shrink-0">
+          <Film className="w-5 h-5" />
+        </div>
+      )}
+      <div className="flex-1 min-w-0">
+        <p className="text-xs font-bold text-foreground group-hover:text-accent-text transition-colors truncate">
+          {title}
+        </p>
+        <p className="text-[10px] text-muted-foreground">
+          {year || "N/A"} • {mediaLabel}
+        </p>
+      </div>
+      {rating > 0 && (
+        <span className="text-xs font-bold text-accent-text flex items-center gap-1 tabular-nums shrink-0">
+          <Star className="w-3 h-3 fill-accent text-accent" />
+          {rating}
+        </span>
+      )}
+    </div>
+  );
+}
+
 export default function StatsDashboard({
   logs,
   localizeItem,
+  onObserveElement,
   onOpenRatingManager,
   onSelectItem,
   onToggleCompleted,
@@ -524,53 +670,21 @@ export default function StatsDashboard({
               const item = displayItem(entry.item);
               const title = item.title || item.name || t.common.untitled;
               return (
-                <div
+                <StatsHighlightCard
                   key={entry.key}
-                  role="button"
-                  tabIndex={0}
-                  onClick={() => onSelectItem?.(item)}
-                  onKeyDown={onActivateKey(() => onSelectItem?.(item))}
-                  className="motion-card bg-card/60 border border-border/80 hover:border-border rounded-2xl p-2 relative group flex flex-col cursor-pointer focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none"
-                >
-                  <div className="w-full aspect-[2/3] relative rounded-xl overflow-hidden mb-2 bg-muted">
-                    {item.poster_path ? (
-                      <Image
-                        src={`https://image.tmdb.org/t/p/w185${item.poster_path}`}
-                        alt={title}
-                        fill
-                        sizes="(max-width: 640px) 50vw, (max-width: 768px) 33vw, 16vw"
-                        className="object-cover"
-                      />
-                    ) : (
-                      <div className="w-full h-full flex items-center justify-center text-muted-foreground">
-                        <Film className="w-6 h-6" />
-                      </div>
-                    )}
-
-                    {entry.isRewatchLead && (
-                      <span className="absolute top-1.5 left-1.5 bg-background/90 backdrop-blur-md text-accent-text text-[10px] font-black px-1.5 py-0.5 rounded-md border border-accent/40 flex items-center gap-0.5 shadow-md tabular-nums">
-                        <RotateCcw className="w-2.5 h-2.5" />
-                        {entry.watchCount}x
-                      </span>
-                    )}
-
-                    {entry.log.rating > 0 && (
-                      <span className="absolute top-1.5 right-1.5 bg-background/90 backdrop-blur-md text-accent-text text-[10px] font-black px-1.5 py-0.5 rounded-md border border-accent/40 flex items-center gap-0.5 shadow-md tabular-nums">
-                        <Star className="w-2.5 h-2.5 fill-accent text-accent" />
-                        {entry.log.rating}
-                      </span>
-                    )}
-                  </div>
-
-                  <p className="text-xs font-semibold text-foreground group-hover:text-accent-text transition-colors line-clamp-1">
-                    {title}
-                  </p>
-                  <p className="text-[10px] text-muted-foreground line-clamp-1 mt-0.5">
-                    {entry.isRewatchLead
+                  item={item}
+                  title={title}
+                  rating={entry.log.rating}
+                  watchCount={entry.watchCount}
+                  isRewatchLead={entry.isRewatchLead}
+                  subtitle={
+                    entry.isRewatchLead
                       ? t.stats.rewatchChampion
-                      : t.stats.topRatedTitle}
-                  </p>
-                </div>
+                      : t.stats.topRatedTitle
+                  }
+                  onSelect={() => onSelectItem?.(item)}
+                  onObserveElement={onObserveElement}
+                />
               );
             })}
           </div>
@@ -629,53 +743,21 @@ export default function StatsDashboard({
                   ""
                 ).split("-")[0];
                 return (
-                  <div
+                  <StatsDrilldownRow
                     key={`${item.media_type}_${item.id}`}
-                    role="button"
-                    tabIndex={0}
-                    onClick={() => {
+                    item={item}
+                    title={title}
+                    year={year}
+                    mediaLabel={
+                      item.media_type === "tv" ? t.common.tv : t.common.movie
+                    }
+                    rating={log.rating}
+                    onSelect={() => {
                       setDrilldown(null);
                       onSelectItem?.(item);
                     }}
-                    onKeyDown={onActivateKey(() => {
-                      setDrilldown(null);
-                      onSelectItem?.(item);
-                    })}
-                    className="flex items-center gap-3 p-2 rounded-xl bg-background/60 hover:bg-muted/80 border border-border/80 cursor-pointer transition-colors group focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none"
-                  >
-                    {item.poster_path ? (
-                      <div className="w-10 h-14 relative flex-shrink-0 rounded-lg overflow-hidden">
-                        <Image
-                          src={`https://image.tmdb.org/t/p/w92${item.poster_path}`}
-                          alt={title}
-                          fill
-                          sizes="40px"
-                          className="object-cover"
-                        />
-                      </div>
-                    ) : (
-                      <div className="w-10 h-14 bg-muted rounded-lg flex items-center justify-center text-muted-foreground flex-shrink-0">
-                        <Film className="w-5 h-5" />
-                      </div>
-                    )}
-                    <div className="flex-1 min-w-0">
-                      <p className="text-xs font-bold text-foreground group-hover:text-accent-text transition-colors truncate">
-                        {title}
-                      </p>
-                      <p className="text-[10px] text-muted-foreground">
-                        {year || "N/A"} •{" "}
-                        {item.media_type === "tv"
-                          ? t.common.tv
-                          : t.common.movie}
-                      </p>
-                    </div>
-                    {log.rating > 0 && (
-                      <span className="text-xs font-bold text-accent-text flex items-center gap-1 tabular-nums shrink-0">
-                        <Star className="w-3 h-3 fill-accent text-accent" />
-                        {log.rating}
-                      </span>
-                    )}
-                  </div>
+                    onObserveElement={onObserveElement}
+                  />
                 );
               })}
             </div>

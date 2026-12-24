@@ -1,77 +1,61 @@
 "use client";
 
 import { useState, useEffect, useRef, useCallback } from "react";
-import { LogMetadata, MediaItem } from "@/lib/types";
+import { MediaItem } from "@/lib/types";
 import { Lang, getTmdbLanguage } from "@/lib/i18n";
 import { fetchWithAuth } from "@/lib/fetchWithAuth";
+import { clearLocalizedMediaCache } from "@/lib/sessionCleanup";
 import {
-  clearLocalizedMediaCache,
-  readScopedSessionCache,
-  writeScopedSessionCache,
-} from "@/lib/sessionCleanup";
-import {
+  type LocalizedCacheMap,
   type LocalizedMeta,
   applyLocalizedMeta,
   extractLocalizedMeta,
-  getLocalizedCacheKey,
+  isLocalizedEntryFresh,
+  isSameLocalizedMeta,
+  readPersistentLocalizedCache,
+  writePersistentLocalizedCache,
 } from "@/lib/localizedMedia";
+import {
+  type LocalizationTarget,
+  LocalizedMediaScheduler,
+} from "@/lib/localizedMediaQueue";
 import {
   getTmdbBackoffRemainingMs,
   recordTmdbRateLimit,
 } from "@/lib/tmdbRateLimitBackoff";
 import type { StorageMode } from "@/lib/logSessionGuard";
 
-type LocalizedCache = Record<string, LocalizedMeta>;
+// Stay safely inside /api/tmdb limits (100/60s local IP, 300/60s signed-in user)
+const LOCAL_CONCURRENCY = 2;
+const CLOUD_CONCURRENCY = 3;
+const LOCAL_MIN_INTERVAL_MS = 700;
+const CLOUD_MIN_INTERVAL_MS = 250;
+const OBSERVER_ROOT_MARGIN = "200px 0px";
 
-const LOCAL_MAX_FETCH_PER_RUN = 25;
-const CLOUD_MAX_FETCH_PER_RUN = 40;
-const LOCAL_CONCURRENCY = 1;
-const CLOUD_CONCURRENCY = 2;
-const LOCAL_REQUEST_DELAY_MS = 650;
-const CLOUD_REQUEST_DELAY_MS = 200;
-
-function readSessionCache(lang: Lang, sessionKey: string): LocalizedCache {
-  if (!sessionKey || sessionKey === "none") return {};
-  const data = readScopedSessionCache<LocalizedCache>(
-    getLocalizedCacheKey(lang),
-    sessionKey,
-  );
-  return data && typeof data === "object" && !Array.isArray(data) ? data : {};
-}
-
-function writeSessionCache(
-  lang: Lang,
-  sessionKey: string,
-  cache: LocalizedCache,
-) {
-  if (!sessionKey || sessionKey === "none") return;
-  writeScopedSessionCache(
-    getLocalizedCacheKey(lang),
-    sessionKey,
-    cache,
-  );
-}
+export type ObserveLocalizationFn = (
+  el: Element,
+  target: LocalizationTarget,
+) => () => void;
 
 export function useLocalizedMedia(
-  logs: Record<string, LogMetadata>,
   lang: Lang,
   enabled: boolean,
   sessionKey: string = "none",
   storageMode: StorageMode = "none",
 ) {
-  const [cacheByLang, setCacheByLang] = useState<Record<Lang, LocalizedCache>>(
-    () => ({
-      tr: readSessionCache("tr", sessionKey),
-      en: readSessionCache("en", sessionKey),
-    }),
-  );
+  const [cacheByLang, setCacheByLang] = useState<
+    Record<Lang, LocalizedCacheMap>
+  >(() => ({
+    tr: readPersistentLocalizedCache("tr", sessionKey),
+    en: readPersistentLocalizedCache("en", sessionKey),
+  }));
   const [prevSessionKey, setPrevSessionKey] = useState(sessionKey);
 
   if (sessionKey !== prevSessionKey) {
     setPrevSessionKey(sessionKey);
     setCacheByLang({
-      tr: readSessionCache("tr", sessionKey),
-      en: readSessionCache("en", sessionKey),
+      tr: readPersistentLocalizedCache("tr", sessionKey),
+      en: readPersistentLocalizedCache("en", sessionKey),
     });
   }
 
@@ -80,195 +64,205 @@ export function useLocalizedMedia(
     cacheRef.current = cacheByLang;
   }, [cacheByLang]);
 
-  const inFlightRef = useRef<Set<string>>(new Set());
-  const runIdRef = useRef(0);
+  const observedTargetsRef = useRef<Map<Element, LocalizationTarget>>(
+    new Map(),
+  );
+  const observerRef = useRef<IntersectionObserver | null>(null);
+  const schedulerRef = useRef<LocalizedMediaScheduler | null>(null);
   const prevEffectSessionKeyRef = useRef(sessionKey);
-  const [retryTick, setRetryTick] = useState(0);
 
   useEffect(() => {
     const prevKey = prevEffectSessionKeyRef.current;
     prevEffectSessionKeyRef.current = sessionKey;
-    if (prevKey !== sessionKey) {
-      runIdRef.current += 1;
-      inFlightRef.current.clear();
-      if (prevKey !== "none") {
-        clearLocalizedMediaCache();
-      }
+    if (prevKey !== sessionKey && prevKey !== "none") {
+      clearLocalizedMediaCache();
     }
   }, [sessionKey]);
 
-  useEffect(() => {
-    if (!enabled || sessionKey === "none") return;
+  const commitLocalizedMeta = useCallback(
+    (
+      targetLang: Lang,
+      targetSessionKey: string,
+      key: string,
+      meta: LocalizedMeta,
+    ) => {
+      if (!targetSessionKey || targetSessionKey === "none") return;
+      const now = Date.now();
+      const currentLangCache = cacheRef.current[targetLang] || {};
+      const existing = currentLangCache[key];
+      if (
+        existing &&
+        isLocalizedEntryFresh(existing, now) &&
+        isSameLocalizedMeta(existing, meta)
+      ) {
+        return;
+      }
 
-    const remainingBackoffMs = getTmdbBackoffRemainingMs();
-    if (remainingBackoffMs > 0) {
-      const timer = setTimeout(() => {
-        setRetryTick((tick) => tick + 1);
-      }, remainingBackoffMs + 100);
-      return () => clearTimeout(timer);
+      const persisted = writePersistentLocalizedCache(
+        targetLang,
+        targetSessionKey,
+        {
+          ...currentLangCache,
+          [key]: { ...meta, cachedAt: now },
+        },
+        { now },
+      );
+
+      cacheRef.current = {
+        ...cacheRef.current,
+        [targetLang]: persisted,
+      };
+      setCacheByLang((prev) => ({
+        ...prev,
+        [targetLang]: persisted,
+      }));
+    },
+    [],
+  );
+
+  useEffect(() => {
+    if (!enabled || sessionKey === "none") {
+      schedulerRef.current?.dispose();
+      schedulerRef.current = null;
+      observerRef.current?.disconnect();
+      observerRef.current = null;
+      return;
     }
 
-    const runId = ++runIdRef.current;
     const tmdbLang = getTmdbLanguage(lang);
-    const currentLangCache = cacheRef.current[lang] || {};
     const isLocal = storageMode === "local";
-    const maxFetchPerRun = isLocal
-      ? LOCAL_MAX_FETCH_PER_RUN
-      : CLOUD_MAX_FETCH_PER_RUN;
-    const concurrency = isLocal ? LOCAL_CONCURRENCY : CLOUD_CONCURRENCY;
-    const requestDelayMs = isLocal
-      ? LOCAL_REQUEST_DELAY_MS
-      : CLOUD_REQUEST_DELAY_MS;
 
-    const missingEntries = Object.entries(logs)
-      .filter(([key, log]) => {
-        if (!log.itemData?.id || !log.itemData?.media_type) return false;
-        if (Object.prototype.hasOwnProperty.call(currentLangCache, key)) {
-          return false;
+    const scheduler = new LocalizedMediaScheduler({
+      concurrency: isLocal ? LOCAL_CONCURRENCY : CLOUD_CONCURRENCY,
+      minIntervalMs: isLocal ? LOCAL_MIN_INTERVAL_MS : CLOUD_MIN_INTERVAL_MS,
+      isCached: (key) => isLocalizedEntryFresh(cacheRef.current[lang]?.[key]),
+      getBackoffRemainingMs: getTmdbBackoffRemainingMs,
+      recordRateLimit: recordTmdbRateLimit,
+      fetcher: async (target) => {
+        const res = await fetchWithAuth(
+          `/api/tmdb?endpoint=/${target.mediaType}/${target.id}&language=${tmdbLang}`,
+        );
+        if (res.status === 429) {
+          return {
+            status: "rate_limited",
+            retryAfterHeader: res.headers.get("Retry-After"),
+          };
         }
-        if (inFlightRef.current.has(`${sessionKey}:${lang}:${key}`)) {
-          return false;
+        if (!res.ok) {
+          return { status: "error" };
         }
-        return true;
-      })
-      .sort(([, a], [, b]) => (b.updatedAt || 0) - (a.updatedAt || 0))
-      .slice(0, maxFetchPerRun);
-
-    if (missingEntries.length === 0) return;
-
-    let cursor = 0;
-    let rateLimited = false;
-    let retryTimer: ReturnType<typeof setTimeout> | null = null;
-    let cancelled = false;
-
-    const sleep = (ms: number) =>
-      new Promise<void>((resolve) => {
-        setTimeout(resolve, ms);
-      });
-
-    const worker = async () => {
-      while (cursor < missingEntries.length) {
-        if (cancelled || rateLimited || runIdRef.current !== runId) return;
-        if (getTmdbBackoffRemainingMs() > 0) {
-          rateLimited = true;
-          return;
+        const data: unknown = await res.json();
+        if (!data || typeof data !== "object") {
+          return { status: "error" };
         }
+        return { status: "ok", data };
+      },
+      onResult: (_target, key, data) => {
+        const meta = extractLocalizedMeta(data);
+        commitLocalizedMeta(lang, sessionKey, key, meta);
+      },
+    });
 
-        const [key, log] = missingEntries[cursor++];
-        const item = log.itemData;
-        if (!item?.id || !item?.media_type) continue;
+    schedulerRef.current = scheduler;
 
-        const flightKey = `${sessionKey}:${lang}:${key}`;
-        if (inFlightRef.current.has(flightKey)) continue;
-        inFlightRef.current.add(flightKey);
-
-        try {
-          const res = await fetchWithAuth(
-            `/api/tmdb?endpoint=/${item.media_type}/${item.id}&language=${tmdbLang}`,
-          );
-
-          if (res.status === 429) {
-            rateLimited = true;
-            const backoffMs = recordTmdbRateLimit(
-              res.headers.get("Retry-After"),
-            );
-            if (!cancelled && runIdRef.current === runId && !retryTimer) {
-              retryTimer = setTimeout(() => {
-                setRetryTick((tick) => tick + 1);
-              }, backoffMs + 100);
+    let observer: IntersectionObserver | null = null;
+    if (typeof IntersectionObserver !== "undefined") {
+      observer = new IntersectionObserver(
+        (entries) => {
+          for (const entry of entries) {
+            if (!entry.isIntersecting) continue;
+            const target = observedTargetsRef.current.get(entry.target);
+            if (!target) continue;
+            const key = `${target.mediaType}_${target.id}`;
+            if (isLocalizedEntryFresh(cacheRef.current[lang]?.[key])) {
+              observer?.unobserve(entry.target);
+              continue;
             }
-            return;
+            scheduler.enqueue(target, "normal");
           }
+        },
+        {
+          rootMargin: OBSERVER_ROOT_MARGIN,
+          threshold: 0.01,
+        },
+      );
+      observerRef.current = observer;
 
-          if (!res.ok) continue;
-          const data = await res.json();
-          if (!data || typeof data !== "object") continue;
-
-          const meta = extractLocalizedMeta(data);
-
-          if (cancelled || runIdRef.current !== runId) return;
-
-          setCacheByLang((prev) => {
-            const nextLangCache: LocalizedCache = {
-              ...prev[lang],
-              [key]: meta,
-            };
-            writeSessionCache(lang, sessionKey, nextLangCache);
-            return {
-              ...prev,
-              [lang]: nextLangCache,
-            };
-          });
-        } catch {
-          // Display falls back silently to stored itemData
-        } finally {
-          inFlightRef.current.delete(flightKey);
-        }
-
-        if (
-          !cancelled &&
-          !rateLimited &&
-          runIdRef.current === runId &&
-          cursor < missingEntries.length
-        ) {
-          await sleep(requestDelayMs);
-        }
+      for (const el of observedTargetsRef.current.keys()) {
+        observer.observe(el);
       }
-    };
-
-    const workers = Array.from(
-      { length: Math.min(concurrency, missingEntries.length) },
-      () => worker(),
-    );
-    void Promise.all(workers);
+    } else {
+      observerRef.current = null;
+      for (const target of observedTargetsRef.current.values()) {
+        scheduler.enqueue(target, "normal");
+      }
+    }
 
     return () => {
-      cancelled = true;
-      if (retryTimer) {
-        clearTimeout(retryTimer);
+      scheduler.dispose();
+      if (schedulerRef.current === scheduler) {
+        schedulerRef.current = null;
+      }
+      if (observer) {
+        observer.disconnect();
+        if (observerRef.current === observer) {
+          observerRef.current = null;
+        }
       }
     };
-  }, [logs, lang, enabled, sessionKey, storageMode, retryTick]);
+  }, [lang, enabled, sessionKey, storageMode, commitLocalizedMeta]);
+
+  const observeElement = useCallback<ObserveLocalizationFn>((el, target) => {
+    observedTargetsRef.current.set(el, target);
+    if (observerRef.current) {
+      observerRef.current.observe(el);
+    } else if (schedulerRef.current) {
+      schedulerRef.current.enqueue(target, "normal");
+    }
+
+    return () => {
+      observedTargetsRef.current.delete(el);
+      observerRef.current?.unobserve(el);
+    };
+  }, []);
+
+  const requestLocalization = useCallback(
+    (item: MediaItem, priority: "normal" | "high" = "high") => {
+      if (!item?.id) return;
+      const target: LocalizationTarget = {
+        mediaType: item.media_type === "tv" ? "tv" : "movie",
+        id: item.id,
+      };
+      schedulerRef.current?.enqueue(target, priority);
+    },
+    [],
+  );
 
   const seedLocalizedMeta = useCallback(
     (mediaType: "movie" | "tv", id: number, data: unknown) => {
       if (!sessionKey || sessionKey === "none") return;
       const meta = extractLocalizedMeta(data);
       const key = `${mediaType}_${id}`;
-      setCacheByLang((prev) => {
-        const existing = prev[lang]?.[key];
-        if (
-          existing &&
-          existing.title === meta.title &&
-          existing.name === meta.name &&
-          existing.overview === meta.overview &&
-          existing.poster_path === meta.poster_path
-        ) {
-          return prev;
-        }
-        const nextLangCache: LocalizedCache = {
-          ...prev[lang],
-          [key]: meta,
-        };
-        writeSessionCache(lang, sessionKey, nextLangCache);
-        return {
-          ...prev,
-          [lang]: nextLangCache,
-        };
-      });
+      commitLocalizedMeta(lang, sessionKey, key, meta);
     },
-    [lang, sessionKey],
+    [lang, sessionKey, commitLocalizedMeta],
   );
 
   const localizeItem = useCallback(
     (item: MediaItem): MediaItem => {
       const langCache = cacheByLang[lang];
       if (!langCache) return item;
-      const key = `${item.media_type || "movie"}_${item.id}`;
+      const key = `${item.media_type === "tv" ? "tv" : "movie"}_${item.id}`;
       return applyLocalizedMeta(item, langCache[key]);
     },
     [cacheByLang, lang],
   );
 
-  return { localizeItem, seedLocalizedMeta, localizedMap: cacheByLang[lang] };
+  return {
+    localizeItem,
+    seedLocalizedMeta,
+    requestLocalization,
+    observeElement,
+    localizedMap: cacheByLang[lang],
+  };
 }
